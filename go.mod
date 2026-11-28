@@ -127,3 +127,5 @@ require (
 	google.golang.org/grpc v1.84.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 )
+
+replace github.com/eclipse-cfm/cfm => github.com/ma3u/cfm v0.1.0-mvhd.1
