@@ -19,13 +19,13 @@ import (
 	"time"
 
 	"github.com/eclipse-cfm/cfm-dataspace/dataspace"
+	"github.com/eclipse-cfm/cfm-dataspace/tmanager/api"
 	"github.com/eclipse-cfm/cfm/common/memorystore"
 	"github.com/eclipse-cfm/cfm/common/model"
 	"github.com/eclipse-cfm/cfm/common/query"
 	"github.com/eclipse-cfm/cfm/common/store"
 	"github.com/eclipse-cfm/cfm/common/system"
 	"github.com/eclipse-cfm/cfm/common/types"
-	"github.com/eclipse-cfm/cfm-dataspace/tmanager/api"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -434,6 +434,38 @@ func TestDisposeProfile(t *testing.T) {
 		assert.Equal(t, api.DeploymentStateDisposing, updated.VPAs[0].State)
 		require.NotEmpty(t, sentManifestID)
 		assert.True(t, isPendingOrchestration(updated, model.OrchestrationResponse{ManifestID: sentManifestID, OrchestrationType: dataspace.VPADisposeType}))
+	})
+
+	t.Run("dispose carries the deploy outputs at the top level of the payload", func(t *testing.T) {
+		service := newTestParticipantService()
+		mockClient := new(mockProvisionClient)
+
+		var payload map[string]any
+		mockClient.On("Send", ctx, mock.MatchedBy(func(manifest model.OrchestrationManifest) bool {
+			payload = manifest.Payload
+			return manifest.OrchestrationType == dataspace.VPADisposeType
+		})).Return(nil)
+		service.provisionClient = mockClient
+
+		_, err := service.dataspaceStore.Create(ctx, newTestDataspaceProfile("dataspace-1"))
+		require.NoError(t, err)
+
+		profile := newTestParticipantProfile("tenant-1", "participant-1")
+		profile.ParticipantRoles = map[string][]string{"dataspace-1": {"test-role"}}
+		profile.Properties[dataspace.VPAStateData] = map[string]any{
+			"participantContextId":          "0123456789abcdef0123456789abcdef",
+			dataspace.ParticipantIdentifier: "did:web:must-not-overwrite",
+		}
+		profile.VPAs[0].State = api.DeploymentStateActive
+		createdProfile, err := service.participantStore.Create(ctx, profile)
+		require.NoError(t, err)
+
+		require.NoError(t, service.DisposeProfile(ctx, "tenant-1", createdProfile.ID))
+
+		require.NotNil(t, payload)
+		assert.Equal(t, "0123456789abcdef0123456789abcdef", payload["participantContextId"])
+		assert.Equal(t, profile.Identifier, payload[dataspace.ParticipantIdentifier], "a key the payload holds is kept")
+		assert.Contains(t, payload, dataspace.VPAStateData, "the state data stays where it was")
 	})
 
 	t.Run("dispose non-existent participant returns error", func(t *testing.T) {
