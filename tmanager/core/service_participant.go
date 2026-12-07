@@ -463,9 +463,14 @@ func (h vpaCallbackHandler) handleDeploy(ctx context.Context, response model.Orc
 
 func (h vpaCallbackHandler) handleDispose(ctx context.Context, response model.OrchestrationResponse) error {
 	return h.handle(ctx, response, func(profile *api.ParticipantProfile, resp model.OrchestrationResponse) {
+		// A failed dispose leaves what the deploy created in place, so the VPAs must not be reported as disposed
+		targetState := api.DeploymentStateDisposed
+		if !resp.Success {
+			targetState = api.DeploymentStateError
+		}
 		for i, vpa := range profile.VPAs {
 			// Update state
-			vpa.State = api.DeploymentStateDisposed
+			vpa.State = targetState
 			// TODO update timestamp based on returned data
 			profile.VPAs[i] = vpa // Use range index because vpa is a copy
 		}

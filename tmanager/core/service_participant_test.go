@@ -733,6 +733,41 @@ func TestVPACallbackHandlerFailedCompensationKeepsDeployError(t *testing.T) {
 	assert.True(t, updated.Error)
 	assert.Equal(t, "activity A1 of orchestration deploy-1 failed", updated.ErrorDetail)
 	assert.Equal(t, "activity A1 failed 10 times: not ready", updated.ErrorCause)
+	assert.Equal(t, api.DeploymentStateError, updated.VPAs[0].State, "a failed compensation does not dispose the VPAs")
+}
+
+func TestVPACallbackHandlerFailedDispose(t *testing.T) {
+	ctx := allTenantsContext(context.Background())
+	participantStore := memorystore.NewInMemoryEntityStore[*api.ParticipantProfile]()
+
+	profile := newTestParticipantProfile("tenant-1", "participant-1")
+	profile.VPAs[0].State = api.DeploymentStateDisposing
+	setPendingOrchestration(profile, model.OrchestrationManifest{ID: "dispose-1", OrchestrationType: dataspace.VPADisposeType})
+	createdProfile, err := participantStore.Create(ctx, profile)
+	require.NoError(t, err)
+
+	handler := vpaCallbackHandler{
+		participantStore: participantStore,
+		trxContext:       store.NoOpTransactionContext{},
+		monitor:          system.NoopMonitor{},
+	}
+
+	require.NoError(t, handler.handleDispose(ctx, model.OrchestrationResponse{
+		ID:                "response-1",
+		ManifestID:        "dispose-1",
+		CorrelationID:     createdProfile.ID,
+		OrchestrationType: dataspace.VPADisposeType,
+		Success:           false,
+		ErrorDetail:       "activity A1 of orchestration dispose-1 failed",
+	}))
+
+	updated, err := participantStore.FindByID(ctx, createdProfile.ID)
+	require.NoError(t, err)
+	assert.True(t, updated.Error)
+	assert.Equal(t, "activity A1 of orchestration dispose-1 failed", updated.ErrorDetail)
+	for _, vpa := range updated.VPAs {
+		assert.Equal(t, api.DeploymentStateError, vpa.State, "VPA %s was not disposed", vpa.ID)
+	}
 }
 
 func TestVPACallbackHandlerIgnoresDuplicateResponse(t *testing.T) {
