@@ -9,7 +9,7 @@
  *
  *  Contributors:
  *       Metaform Systems, Inc. - initial API and implementation
- *       Matthias Buchhorn - STS configuration entries for IdentityHub's STS; accept 204 on a participant context delete
+ *       Matthias Buchhorn - STS configuration entries for IdentityHub's STS; accept 204 on a participant context delete; delete the participant context config
  *
  */
 
@@ -148,8 +148,31 @@ type HttpManagementAPIClient struct {
 }
 
 func (h HttpManagementAPIClient) DeleteConfig(ctx context.Context, participantContextID string) error {
-	// fixme: there is no dedicated delete endpoint
-	return nil
+	accessToken, err := h.TokenProvider.GetToken(ctx, ScopeApiAdmin, participantContextID)
+	if err != nil {
+		return fmt.Errorf("failed to get API access token: %w", err)
+	}
+
+	url := fmt.Sprintf("%s%s/%s/config", h.BaseURL, CreateParticipantURL, url.PathEscape(participantContextID))
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, url, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	resp, err := h.HttpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("failed to delete participant context config on control plane: %w", err)
+	}
+	defer httpx.DrainAndClose(resp)
+
+	switch resp.StatusCode {
+	case http.StatusOK, http.StatusNoContent, http.StatusNotFound:
+		// EDC 1.0 refuses to delete a participant context that still has a config (409), so the
+		// config goes first; a config that is already gone is what dispose wants
+		return nil
+	default:
+		return fmt.Errorf("failed to delete participant context config on control plane: received status code %d, body: %s", resp.StatusCode, httpx.ReadErrorBody(resp))
+	}
 }
 
 func (h HttpManagementAPIClient) DeleteParticipantContext(ctx context.Context, participantContextID string) error {
