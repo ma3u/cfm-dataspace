@@ -362,6 +362,75 @@ func TestDeleteParticipant_ServerError(t *testing.T) {
 	require.ErrorContains(t, client.DeleteParticipantContext(t.Context(), "test-participant"), "received status code 500")
 }
 
+func TestDeleteConfig(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusNoContent, http.StatusNotFound} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			require.Equal(t, http.MethodDelete, r.Method)
+			require.Equal(t, CreateParticipantURL+"/test-participant/config", r.URL.Path)
+			require.Equal(t, "Bearer token", r.Header.Get("Authorization"))
+			w.WriteHeader(status)
+		}))
+
+		tp := mocks.NewMockTokenProvider(t)
+		tp.On("GetToken", mock.Anything, ScopeApiAdmin, "test-participant").Return("token", nil)
+		client := HttpManagementAPIClient{
+			BaseURL:       server.URL,
+			TokenProvider: tp,
+			HttpClient:    &http.Client{},
+		}
+
+		require.NoError(t, client.DeleteConfig(t.Context(), "test-participant"), "status %d", status)
+		server.Close()
+	}
+}
+
+func TestDeleteConfig_AuthError(t *testing.T) {
+	tp := mocks.NewMockTokenProvider(t)
+	tp.On("GetToken", mock.Anything, mock.Anything, mock.Anything).Return("", fmt.Errorf("test error"))
+	client := HttpManagementAPIClient{
+		BaseURL:       "http://foo.bar",
+		TokenProvider: tp,
+		HttpClient:    &http.Client{},
+	}
+
+	require.ErrorContains(t, client.DeleteConfig(t.Context(), "test-participant"), "test error")
+}
+
+func TestDeleteConfig_ServerError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte("internal server error"))
+	}))
+	defer server.Close()
+	tp := mocks.NewMockTokenProvider(t)
+	tp.On("GetToken", mock.Anything, mock.Anything, mock.Anything).Return("test token", nil)
+	client := HttpManagementAPIClient{
+		BaseURL:       server.URL,
+		TokenProvider: tp,
+		HttpClient:    &http.Client{},
+	}
+
+	require.ErrorContains(t, client.DeleteConfig(t.Context(), "test-participant"), "received status code 500")
+}
+
+func TestHttpManagementAPIClient_DeleteConfig_EscapesParticipantContextID(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, CreateParticipantURL+"/..%2Fother%3Fforce=true%23/config", r.RequestURI)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	tp := mocks.NewMockTokenProvider(t)
+	tp.On("GetToken", mock.Anything, mock.Anything, mock.Anything).Return("token", nil)
+	client := HttpManagementAPIClient{
+		BaseURL:       server.URL,
+		TokenProvider: tp,
+		HttpClient:    &http.Client{},
+	}
+
+	require.NoError(t, client.DeleteConfig(t.Context(), "../other?force=true#"))
+}
+
 func TestPatchConfig(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == CreateParticipantURL+"/test-participant/config" && r.Method == http.MethodPatch {
